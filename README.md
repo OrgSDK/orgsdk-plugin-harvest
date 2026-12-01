@@ -17,10 +17,13 @@ files alone does not register a project plugin. Local builds do not publish it.
 
 1. Create a Harvest personal access token in your Harvest ID developer settings. Harvest personal tokens have the `all` scope and can access the user's accounts; Harvest does not offer a read-only/account-scoped personal token. Use an identity with the least Harvest permissions needed for your review.
 2. In OrgSDK create a `harvest` credential containing `secret_apiKey` with that token, then attach it to this plugin. The runtime injects `{ "harvest": { "secret_apiKey": "..." } }`. Do not store tokens in source, plugin config, action arguments or environment variables.
-3. Copy the intended Harvest account ID shown alongside the token and save it as a **string** in plugin configuration:
+3. Copy the intended Harvest account ID shown alongside the token and replace the sample account ID below, keeping the quotation marks. The timeout is in milliseconds.
 
    ```json
-   { "accountId": "123456", "timeoutMs": 15000 }
+   {
+     "accountId": "123456",
+     "timeoutMs": 15000
+   }
    ```
 
 4. Run `harvest.verifyConnection({})`. This reads `/v2/users/me` using the configured `Harvest-Account-Id` header and returns the selected account ID plus current user identity. It proves the token can access that account; it does not prove access to invoices or all teammates' time. No account discovery, OAuth callback or credential mutation is implemented here.
@@ -42,23 +45,28 @@ Each call takes one named argument object. Results preserve selected provider fi
 
 `from` and `to` are required inclusive `YYYY-MM-DD` dates, ordered and at most 366 calendar days. Time entries use `spent_date`; invoices use `issue_date`. Optional invoice state is `draft`, `open`, `paid` or `closed`; approval status is `unsubmitted`, `submitted` or `approved`. Resource IDs are positive safe integers. Unknown fields are rejected.
 
+After checking the connection in setup, run this action to review time alongside invoices already recorded in Harvest. Each list returns one page.
+
 ```ts
-const identity = await harvest.verifyConnection({});
-const time = await harvest.listTimeEntries({
-	from: "2026-10-01",
-	to: "2026-10-30",
-	isBilled: false,
-	isRunning: false,
-	projectId: 7,
-	pageSize: 50,
+// Change these values to the project and dates you want to review.
+const period = {
+  projectId: 7,
+  from: "2026-10-01",
+  to: "2026-10-30",
+};
+
+// Read finished time entries that have not been billed.
+const timeEntries = await harvest.listTimeEntries({
+  ...period,
+  isBilled: false,
+  isRunning: false,
+  pageSize: 50,
 });
-const existing = await harvest.listInvoices({
-	from: "2026-10-01",
-	to: "2026-10-30",
-	projectId: 7,
-});
-// Review billable flags, running timers, approvals, missing rates and existing invoices.
-// Keep the proposed invoice and source IDs in OrgSDK for human review.
+
+// Read existing invoices for the same project and dates.
+const invoices = await harvest.listInvoices(period);
+
+return { timeEntries, invoices };
 ```
 
 Lists return `{ items, page, pageSize, nextPage, mayHaveMore, totalPages, totalEntries }`. One call fetches one page, `page` 1..10000, `pageSize` 1..100 (default 50). Continue with numeric `nextPage`; provider pagination URLs are never followed. If `mayHaveMore` is true while `nextPage` is null, the page ceiling was reached: narrow the review window or project/client filter and do not claim a complete reconciliation. Source records can change between pages.
@@ -72,10 +80,15 @@ Use `rounded_hours` when present to match Harvest invoicing. Fixed-fee projects,
 Requests use only `https://api.harvestapp.com` with allowlisted `/v2/users/me`, projects, time entries and invoice GET paths. Each request sends the required User-Agent, Bearer token and fixed Harvest account header. Redirects are rejected. Bodies are streamed under 2 MiB; pages and nested arrays are bounded. A request has a 15s deadline by default, configurable 1..30s. No automatic retries hide rate limits. Errors never expose provider bodies, tokens or network error text. There is no environment-secret fallback.
 
 ```sh
+# Install the versions this plugin was tested with.
 bun install --frozen-lockfile
+
+# Check the code and run the tests.
 bun run check
 bun run typecheck
 bun run test
+
+# Check and build the plugin package.
 bun run validate
 bun run package
 bun run version-guard
@@ -84,6 +97,7 @@ bun run version-guard
 `bun run package` creates the authoring SDK catalog artifact in `dist/`. For the active local runtime use its separate executable ESM packager:
 
 ```sh
+# Replace the platform path below with the location of your OrgSDK checkout.
 bun --no-env-file /absolute/path/to/orgsdk-platform/runtime/src/cli.ts package-plugin \
   --directory "$PWD" --output "$PWD/release" --license "$PWD/LICENSE"
 ```
